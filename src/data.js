@@ -1,31 +1,89 @@
 // ---------------------------------------------------------------
 // ASSUMPTION WATCH — synthetic demo
-// Pipeline: Registry -> Map -> Classify -> Weigh -> Act
-// Core thesis: distinguish a surprise WITHIN the model (value
-// update) from a change OF the model (assumption break).
-// All wire items are synthetic recreations. Items marked "real
-// basis" reconstruct actual MoSPI announcements (Feb 2026).
+//
+// Pipeline: INGEST -> SCAN bank -> WEIGH materiality -> (DEEP?) -> VERDICT
+//
+// Core thesis: distinguish a surprise WITHIN the model (value update)
+// from a change OF the model (assumption break). Cheap screen on
+// everything; the expensive engine only where it matters.
+//
+// All wire items are synthetic recreations. Items marked "real basis"
+// reconstruct actual MoSPI announcements (Feb 2026).
 // ---------------------------------------------------------------
 
 export const C = {
-  ink: "#0F1620",
-  panel: "#161F2B",
-  panelHi: "#1C2836",
-  line: "#2A3747",
-  paper: "#E9EDF2",
-  muted: "#8A98A8",
-  dim: "#5D6B7C",
-  breakRed: "#F0503C",
-  updateBlue: "#4FA3E3",
-  noneGray: "#77828F",
-  gold: "#C9A24B",
-  green: "#4DB58A",
+  bg: "#0A0C0F",
+  field: "#0E1116",
+  line: "#1E242C",
+  paper: "#E9ECF0",
+  muted: "#8B95A1",
+  dim: "#59636E",
+  red: "#E8503A",
+  blue: "#7CA8CE",
+  gray: "#77828F",
+  gold: "#C0A468",
+  green: "#59B389",
 };
 
 export const MONO =
   'ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Consolas, monospace';
 export const SANS =
   'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
+
+// ----------------------------- the bank --------------------------
+
+export const INITIAL_ASSUMPTIONS = [
+  {
+    id: "A1",
+    short: "GDP measurement regime",
+    text: "GDP series on base year 2011-12, single-deflator method — growth prints comparable to history",
+    status: "HOLDING",
+  },
+  {
+    id: "A2",
+    short: "CPI basket & weights",
+    text: "CPI basket & weights from 2012 CES — inflation prints comparable; RBI target measured on this series",
+    status: "HOLDING",
+  },
+  {
+    id: "A3",
+    short: "RBI reaction function",
+    text: "4% CPI target ±2%, data-dependent easing bias",
+    status: "HOLDING",
+  },
+  {
+    id: "A4",
+    short: "Fiscal path",
+    text: "FY27 fiscal path & borrowing calendar as per Feb budget",
+    status: "HOLDING",
+  },
+  {
+    id: "A5",
+    short: "Index inclusion rules",
+    text: "EM local-bond index inclusion rules for IGBs unchanged (flow assumption)",
+    status: "HOLDING",
+  },
+  {
+    id: "A6",
+    short: "FX regime",
+    text: "RBI managed float continues — no step change in intervention policy",
+    status: "HOLDING",
+  },
+  {
+    id: "A7",
+    short: "Global beta",
+    text: "IGB moves dominated by local factors; beta to UST ~0.3",
+    status: "HOLDING",
+  },
+  {
+    id: "A8",
+    short: "Data cadence",
+    text: "Statistical-office release calendar & revision policy unchanged",
+    status: "HOLDING",
+  },
+];
+
+// ----------------------------- the book --------------------------
 
 export const MODEL_VIEW = {
   name: "India duration long — rates RV book",
@@ -34,7 +92,7 @@ export const MODEL_VIEW = {
       id: "P1",
       desc: "Long IGB 7.18% 2033 (10y point)",
       exposure: "HIGH",
-      depends: ["A1", "A3", "A4", "A5"],
+      depends: ["A1", "A3", "A4", "A5", "A7"],
     },
     {
       id: "P2",
@@ -46,38 +104,12 @@ export const MODEL_VIEW = {
       id: "P3",
       desc: "Short USDINR fwd (hedge)",
       exposure: "LOW",
-      depends: ["A4"],
+      depends: ["A4", "A6"],
     },
   ],
 };
 
-export const INITIAL_ASSUMPTIONS = [
-  {
-    id: "A1",
-    text: "GDP series measured on base year 2011-12, single-deflator method — growth prints comparable to history",
-    status: "HOLDING",
-  },
-  {
-    id: "A2",
-    text: "CPI basket & weights from 2012 CES — inflation prints comparable; RBI target measured on this series",
-    status: "HOLDING",
-  },
-  {
-    id: "A3",
-    text: "RBI reaction function: 4% CPI target ±2%, data-dependent easing bias",
-    status: "HOLDING",
-  },
-  {
-    id: "A4",
-    text: "FY27 fiscal path & borrowing calendar as per Feb budget",
-    status: "HOLDING",
-  },
-  {
-    id: "A5",
-    text: "EM local-bond index inclusion rules for IGBs unchanged (flow assumption)",
-    status: "HOLDING",
-  },
-];
+// ----------------------------- the wire --------------------------
 
 export const WIRE = [
   {

@@ -4,11 +4,30 @@
 *within* the model (value update) or changes the model itself (assumption
 break) — and weight the verdict by the book's exposure.
 
-Pipeline: **Registry → Map → Classify → Weigh by book → Act.**
+## The pipeline
+
+```
+01 INGEST    headline + source metadata
+02 SCAN      cheap pass over the whole assumption bank — what does N touch, how hard?
+03 WEIGH     materiality vs threshold (0.60) — is this worth real thought?
+04 DEEP      only if material: a heavyweight model interrogates the story AND the assumptions
+05 VERDICT   the dossier
+```
+
+The dossier is the product: headline, **verdict** (assumption break / value
+update / no impact), **target assumptions**, severity weighted by book
+exposure, the **trap** (the plausible-but-wrong naive read), **watch-for**
+(future news that would confirm, escalate, or kill the read), and **urgency of
+action** — `ACT NOW` (trade/hedge before the market reprices), `WAIT — THINK`
+(no forced trade; the edge is in the re-estimate), or `NO ACTION`.
+
+The two-stage design is the point: a fast model screens everything, the
+expensive engine only runs where materiality clears the bar — surveillance
+you can afford to run on the whole wire.
 
 Originally built as a Claude.ai artifact
 ([`reference/assumption-watch.original.jsx`](reference/assumption-watch.original.jsx));
-this repo is the deployable Vite + React port.
+this repo is the deployable Vite + React app.
 
 ## Run it
 
@@ -23,14 +42,14 @@ npm run preview    # serve the production build locally
 
 | Mode | What happens | Needs |
 |---|---|---|
-| **DEMO · CACHED** (default) | Clicking a wire item replays a pre-authored, deterministic verdict. No network, no key — safe for a screen-share. | Nothing |
-| **LIVE · API** | Each triage is a real Messages API call (`claude-opus-4-8`) straight from the browser. Enables the manual-entry box for arbitrary headlines. | Your Anthropic API key |
+| **DEMO** (default) | Pre-authored deterministic runs for the six wire items — the full pipeline trace replays, no network, no key. Safe for a screen-share. | Nothing |
+| **LIVE** | Real Messages API calls from the browser: `claude-haiku-4-5` scans every item; items above the materiality threshold escalate to `claude-opus-4-8`. Enables manual entry for arbitrary headlines. | Your Anthropic API key |
 
 The live-mode key is stored in the browser's localStorage and sent only to
 `api.anthropic.com` (via the documented
 `anthropic-dangerous-direct-browser-access` CORS opt-in). Use a low-limit key
 you can revoke, and clear it after the demo. For anything beyond a personal
-demo, put the call behind a small backend instead of shipping a key to the
+demo, put the calls behind a small backend instead of shipping a key to the
 browser.
 
 ## Deploy
@@ -45,17 +64,16 @@ The build output is a static site — any static host works.
   and publish `dist/` (e.g. with the `gh-pages` package or a Pages workflow).
 
 DEMO mode works on any of these with zero configuration. LIVE mode also works
-on a static host — the API call goes browser → Anthropic directly — but the
+on a static host — the API calls go browser → Anthropic directly — but the
 browser-key caveat above applies.
 
 ## Integrity notes
 
 - Every wire item is a synthetic recreation and labeled as such; the two items
-  tagged `REAL BASIS · FEB 2026` reconstruct actual MoSPI announcements
+  tagged `REAL BASIS FEB 2026` reconstruct actual MoSPI announcements
   (base-year revisions). Keep these labels if you modify the data — a fake
   headline that looks real in front of a finance professional is
   disqualifying.
-- Cached verdicts are tagged `CACHED DEMO VERDICT` on every card so they are
-  never mistaken for live model output; live verdicts are tagged with the
-  model that produced them.
+- Demo dossiers are tagged `CACHED DEMO` so they are never mistaken for live
+  model output; live dossiers name the models that produced them.
 - Not investment advice. The tool triages; the PM decides.

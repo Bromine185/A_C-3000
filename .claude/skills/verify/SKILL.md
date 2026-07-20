@@ -13,27 +13,34 @@ description: Build, launch, and drive Assumption Watch (Vite + React) to verify 
 
 ## Flows worth driving
 
-1. **Demo triage loop (the core demo moment):** click the first wire item
-   (N1, MoSPI base-year release) → after ~0.8s a verdict card appears tagged
-   `CACHED DEMO VERDICT` with an `ASSUMPTION BREAK` stamp, and registry item
-   A1 flips `HOLDING → BREACHED` (red dot). `RESET` restores all 5 to
-   HOLDING and clears cards.
-2. **Live-mode gating:** `LIVE · API` toggle shows the key panel; manual
-   entry textarea is disabled in demo mode, enabled in live mode. Clicking a
-   wire item in live mode with no key shows a guard error and makes no
-   network call.
-3. **Live error path (no real key needed):** save a dummy key like
-   `sk-ant-invalid-demo-key-000`, click a wire item → expect the in-app
-   error `API key rejected (401): invalid x-api-key`. This also proves the
-   CORS preflight to api.anthropic.com passes. Clear the key afterwards
-   (CLEAR KEY) — it lives in localStorage under `assumption-watch-api-key`.
+1. **Escalated demo run (the core demo moment):** click wire item N1 (MoSPI
+   base-year release). The PIPELINE trace appears stage by stage —
+   `01 INGEST → 02 SCAN (matched A1 0.94…) → 03 WEIGH (materiality 0.91 →
+   ESCALATE) → 04 DEEP → 05 VERDICT ASSUMPTION BREAK` (~3.5s total) — then
+   the dossier renders (verdict, urgency chip `WAIT — THINK`, target
+   assumptions, watch-for, PM action) and A1 flips to BREACHED in the bank
+   rail. `RESET` restores the bank and clears trace/dossier/history.
+2. **Fast-path kill:** N5 (SOCIAL / UNVERIFIED) — trace shows
+   `04 DEEP skipped — below materiality threshold`, dossier says
+   `FAST PATH · SCAN ONLY`, verdict NO IMPACT, urgency NO ACTION.
+3. **ACT NOW path:** N3 (CPI rebase) — escalates, verdict ASSUMPTION BREAK,
+   filled red `ACT NOW` chip, A2 flips.
+4. **Live-mode gating:** LIVE toggle shows the key row; manual entry input is
+   disabled in demo, enabled in live. Wire click in live without a key shows
+   a guard error, no network call.
+5. **Live error path (no real key needed):** save a dummy key like
+   `sk-ant-invalid-demo-key-000`, click a wire item → in-app error
+   `API key rejected (401): invalid x-api-key` (also proves CORS preflight
+   passes). Clear the key after — localStorage `assumption-watch-api-key`.
+6. **Layout regression:** after 2+ runs the HISTORY list appears — check
+   `document.scrollingElement.scrollWidth - clientWidth === 0` (the nowrap
+   ellipsis headline previously forced horizontal overflow).
 
 ## Gotchas
 
 - Wire-item buttons have no accessible names — in `read_page` they appear as
-  unnamed buttons in DOM order after RESET: refs map to N1…N6 top-to-bottom.
-- Disabled controls (RUN TRIAGE, demo-mode textarea) drop out of the
-  interactive element list; use `javascript_tool` to assert their state.
-- Full LIVE happy path (real verdict from the model) needs a real user API
-  key — never enter one yourself; leave that path to the user and verify the
-  401 path instead.
+  unnamed buttons in DOM order: N1…N6 top-to-bottom.
+- Disabled controls drop out of the interactive element list; assert their
+  state with `javascript_tool`.
+- Full LIVE happy path (real haiku scan → opus escalation) needs a real user
+  API key — never enter one yourself; verify the 401 path instead.

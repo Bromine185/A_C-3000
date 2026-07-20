@@ -8,14 +8,16 @@ import {
   WIRE,
 } from "./data.js";
 import {
-  runCachedTriage,
-  runLiveTriage,
-  LIVE_MODEL,
-} from "./triage.js";
+  runDemoPipeline,
+  runLivePipeline,
+  SCAN_MODEL,
+  DEEP_MODEL,
+  URGENCY,
+} from "./engine.js";
 
 const KEY_STORAGE = "assumption-watch-api-key";
 
-// ----------------------------- ui bits --------------------------
+// ----------------------------- atoms -----------------------------
 
 function Eyebrow({ children, color = C.dim }) {
   return (
@@ -23,7 +25,7 @@ function Eyebrow({ children, color = C.dim }) {
       style={{
         fontFamily: MONO,
         fontSize: 10,
-        letterSpacing: "0.18em",
+        letterSpacing: "0.28em",
         color,
         textTransform: "uppercase",
       }}
@@ -33,111 +35,337 @@ function Eyebrow({ children, color = C.dim }) {
   );
 }
 
-function Tag({ children, color, borderOnly }) {
+function Rule({ margin = "28px 0" }) {
+  return <div style={{ borderTop: `1px solid ${C.line}`, margin }} />;
+}
+
+function Dot({ color }) {
   return (
     <span
       style={{
+        display: "inline-block",
+        width: 5,
+        height: 5,
+        borderRadius: "50%",
+        background: color,
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
+function verdictColor(verdict) {
+  if (verdict === "ASSUMPTION_BREAK") return C.red;
+  if (verdict === "VALUE_UPDATE") return C.blue;
+  return C.gray;
+}
+
+function UrgencyChip({ urgency }) {
+  const u = URGENCY[urgency] || URGENCY.WAIT_AND_THINK;
+  const styles = {
+    ACT_NOW: { background: C.red, color: C.bg, border: `1px solid ${C.red}` },
+    WAIT_AND_THINK: {
+      background: "transparent",
+      color: C.gold,
+      border: `1px solid ${C.gold}`,
+    },
+    NO_ACTION: {
+      background: "transparent",
+      color: C.dim,
+      border: `1px solid ${C.line}`,
+    },
+  };
+  return (
+    <span
+      title={u.hint}
+      style={{
         fontFamily: MONO,
-        fontSize: 9,
-        letterSpacing: "0.12em",
-        padding: "2px 6px",
-        borderRadius: 3,
-        color: borderOnly ? color : C.ink,
-        background: borderOnly ? "transparent" : color,
-        border: `1px solid ${color}`,
+        fontSize: 10.5,
+        fontWeight: 700,
+        letterSpacing: "0.18em",
+        padding: "5px 12px",
         whiteSpace: "nowrap",
+        ...styles[urgency],
       }}
     >
-      {children}
+      {u.label}
     </span>
   );
 }
 
-function VerdictStamp({ verdict }) {
-  const map = {
-    ASSUMPTION_BREAK: { label: "ASSUMPTION BREAK", color: C.breakRed },
-    VALUE_UPDATE: { label: "VALUE UPDATE", color: C.updateBlue },
-    NO_IMPACT: { label: "NO IMPACT", color: C.noneGray },
-  };
-  const v = map[verdict] || map.NO_IMPACT;
+// ----------------------------- trace -----------------------------
+
+function TraceView({ lines }) {
+  if (!lines.length) return null;
   return (
-    <div
-      style={{
-        display: "inline-block",
-        fontFamily: MONO,
-        fontWeight: 700,
-        fontSize: 15,
-        letterSpacing: "0.14em",
-        color: v.color,
-        border: `2px solid ${v.color}`,
-        padding: "6px 12px",
-        borderRadius: 4,
-        transform: "rotate(-1.2deg)",
-        boxShadow: `0 0 0 1px ${C.ink}, inset 0 0 14px rgba(0,0,0,0.35)`,
-      }}
-    >
-      {v.label}
+    <div style={{ fontFamily: MONO, fontSize: 11.5, lineHeight: 2.1 }}>
+      {lines.map((l) => (
+        <div
+          key={l.n}
+          className={l.pending ? "pending" : undefined}
+          style={{ display: "flex", gap: 14, color: l.dim ? C.dim : C.muted }}
+        >
+          <span style={{ color: C.dim }}>{l.n}</span>
+          <span
+            style={{
+              color: l.dim ? C.dim : C.paper,
+              width: 64,
+              flexShrink: 0,
+              letterSpacing: "0.1em",
+            }}
+          >
+            {l.label}
+          </span>
+          <span style={{ color: l.final ? verdictColor(l.detail.replace(/ /g, "_")) : undefined }}>
+            {l.detail}
+            {l.pending ? " …" : ""}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
 
-function Meter({ value, color }) {
+// ---------------------------- dossier ----------------------------
+
+function Section({ label, children, color = C.dim }) {
   return (
-    <div
-      style={{
-        height: 6,
-        background: C.line,
-        borderRadius: 3,
-        overflow: "hidden",
-        flex: 1,
-      }}
-    >
+    <div style={{ marginTop: 22 }}>
+      <Eyebrow color={color}>{label}</Eyebrow>
+      <div style={{ marginTop: 8 }}>{children}</div>
+    </div>
+  );
+}
+
+function Dossier({ entry, assumptions }) {
+  const { item, result, engine } = entry;
+  const { scan, escalated, verdict } = result;
+  const vcolor = verdictColor(verdict.verdict);
+  const touchedAssumptions = verdict.touched
+    .map((id) => assumptions.find((a) => a.id === id))
+    .filter(Boolean);
+
+  return (
+    <div>
+      <div className="flex justify-between gap-3" style={{ flexWrap: "wrap" }}>
+        <div
+          style={{
+            fontSize: 15,
+            lineHeight: 1.55,
+            color: C.paper,
+            maxWidth: 620,
+            fontFamily: SANS,
+          }}
+        >
+          {item.headline}
+        </div>
+        <span
+          style={{
+            fontFamily: MONO,
+            fontSize: 9.5,
+            letterSpacing: "0.2em",
+            color: engine === "demo" ? C.gold : C.green,
+            whiteSpace: "nowrap",
+            paddingTop: 4,
+          }}
+        >
+          {engine === "demo"
+            ? "CACHED DEMO"
+            : escalated
+            ? `LIVE · ${SCAN_MODEL} → ${DEEP_MODEL}`
+            : `LIVE · ${SCAN_MODEL}`}
+        </span>
+      </div>
+
       <div
+        className="flex items-center justify-between gap-3"
+        style={{ marginTop: 20, flexWrap: "wrap" }}
+      >
+        <div
+          style={{
+            fontFamily: MONO,
+            fontSize: 22,
+            fontWeight: 700,
+            letterSpacing: "0.22em",
+            color: vcolor,
+          }}
+        >
+          {verdict.verdict.replace(/_/g, " ")}
+        </div>
+        <UrgencyChip urgency={verdict.urgency} />
+      </div>
+
+      <div
+        className="flex items-center gap-4"
         style={{
-          width: `${Math.max(0, Math.min(100, value))}%`,
-          height: "100%",
-          background: color,
-          transition: "width 500ms ease",
+          marginTop: 16,
+          fontFamily: MONO,
+          fontSize: 10.5,
+          color: C.dim,
+          letterSpacing: "0.08em",
+          flexWrap: "wrap",
         }}
-      />
+      >
+        <div className="flex items-center gap-2" style={{ flex: 1, minWidth: 180 }}>
+          <span style={{ letterSpacing: "0.2em" }}>SEVERITY</span>
+          <div
+            style={{
+              flex: 1,
+              height: 2,
+              background: C.line,
+              position: "relative",
+            }}
+          >
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: `${Math.max(0, Math.min(100, verdict.severity))}%`,
+                background: vcolor,
+                transition: "width 500ms ease",
+              }}
+            />
+          </div>
+          <span style={{ color: vcolor, fontWeight: 700 }}>
+            {verdict.severity}
+          </span>
+        </div>
+        <span>CONF {Math.round((verdict.confidence || 0) * 100)}%</span>
+        <span>
+          {escalated ? "ESCALATED · DEEP ENGINE" : "FAST PATH · SCAN ONLY"} ·
+          MATERIALITY {scan.materiality.toFixed(2)}
+        </span>
+      </div>
+
+      {touchedAssumptions.length > 0 && (
+        <Section label="Target assumptions">
+          {touchedAssumptions.map((a) => {
+            const breached = a.status === "BREACHED";
+            return (
+              <div
+                key={a.id}
+                className="flex items-baseline gap-2"
+                style={{ padding: "5px 0" }}
+              >
+                <span
+                  style={{
+                    fontFamily: MONO,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: breached ? C.red : C.paper,
+                  }}
+                >
+                  {a.id}
+                </span>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    color: breached ? C.paper : C.muted,
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {a.text}
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO,
+                    fontSize: 9,
+                    letterSpacing: "0.15em",
+                    color: breached ? C.red : C.dim,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {a.status}
+                </span>
+              </div>
+            );
+          })}
+        </Section>
+      )}
+
+      <Section label="Why">
+        <div style={{ fontSize: 13, lineHeight: 1.65, color: C.paper, maxWidth: 640 }}>
+          {verdict.reasoning}
+        </div>
+      </Section>
+
+      {verdict.trap && (
+        <Section label="The trap" color={C.gold}>
+          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: C.muted, maxWidth: 640 }}>
+            {verdict.trap}
+          </div>
+        </Section>
+      )}
+
+      {verdict.watch_for.length > 0 && (
+        <Section label="Watch for — future news that moves this">
+          {verdict.watch_for.map((w, i) => (
+            <div
+              key={i}
+              className="flex gap-2"
+              style={{
+                fontSize: 12.5,
+                lineHeight: 1.6,
+                color: C.muted,
+                padding: "3px 0",
+                maxWidth: 640,
+              }}
+            >
+              <span style={{ color: C.dim, fontFamily: MONO }}>—</span>
+              <span>{w}</span>
+            </div>
+          ))}
+        </Section>
+      )}
+
+      <Section label="Urgency" color={verdict.urgency === "ACT_NOW" ? C.red : C.dim}>
+        <div style={{ fontSize: 12.5, lineHeight: 1.6, color: C.muted, maxWidth: 640 }}>
+          {verdict.urgency_why}
+        </div>
+      </Section>
+
+      <Section label="PM action" color={C.green}>
+        <div style={{ fontSize: 13, lineHeight: 1.6, color: C.paper, maxWidth: 640 }}>
+          {verdict.action}
+        </div>
+      </Section>
+
+      {verdict.positions.length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          {verdict.positions.map((p, i) => (
+            <div
+              key={i}
+              style={{
+                fontFamily: MONO,
+                fontSize: 10.5,
+                color: C.dim,
+                padding: "2px 0",
+              }}
+            >
+              <span style={{ color: C.muted }}>{p.id}</span> — {p.note}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function ModeButton({ active, onClick, children, color }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        fontFamily: MONO,
-        fontSize: 10,
-        letterSpacing: "0.14em",
-        padding: "4px 10px",
-        borderRadius: 4,
-        border: `1px solid ${active ? color : C.line}`,
-        color: active ? C.ink : C.dim,
-        background: active ? color : "transparent",
-        cursor: "pointer",
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-// ----------------------------- app ------------------------------
+// ----------------------------- app -------------------------------
 
 export default function AssumptionWatch() {
   const [assumptions, setAssumptions] = useState(INITIAL_ASSUMPTIONS);
-  const [cards, setCards] = useState([]); // triage results, newest first
-  const [runningId, setRunningId] = useState(null);
-  const [customText, setCustomText] = useState("");
-  const [error, setError] = useState(null);
   const [mode, setMode] = useState("demo"); // "demo" | "live"
   const [apiKey, setApiKey] = useState(
     () => localStorage.getItem(KEY_STORAGE) || ""
   );
   const [keyDraft, setKeyDraft] = useState("");
+  const [runningId, setRunningId] = useState(null);
+  const [trace, setTrace] = useState([]);
+  const [active, setActive] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [customText, setCustomText] = useState("");
+  const [error, setError] = useState(null);
 
   const saveKey = () => {
     const k = keyDraft.trim();
@@ -153,41 +381,49 @@ export default function AssumptionWatch() {
     setApiKey("");
   };
 
-  const triage = useCallback(
+  const run = useCallback(
     async (item) => {
       if (runningId) return;
       if (mode === "live" && !apiKey) {
-        setError(
-          "LIVE mode needs an Anthropic API key — add one in the live engine panel below the header."
-        );
+        setError("LIVE mode needs an Anthropic API key — add one next to the mode toggle.");
         return;
       }
       setError(null);
+      setActive(null);
       setRunningId(item.id);
+
+      const lines = [];
+      const onStage = (s) => {
+        const i = lines.findIndex((l) => l.n === s.n);
+        if (i >= 0) lines[i] = s;
+        else lines.push(s);
+        setTrace([...lines]);
+      };
+      setTrace([]);
+
       try {
         const result =
           mode === "live"
-            ? await runLiveTriage(item, assumptions, apiKey)
-            : await runCachedTriage(item);
-        setCards((prev) => [
-          { item, result, ts: Date.now(), engine: mode },
-          ...prev,
-        ]);
+            ? await runLivePipeline(item, assumptions, apiKey, onStage)
+            : await runDemoPipeline(item, onStage);
+        const entry = { item, result, engine: mode, ts: Date.now(), trace: lines };
+        setActive(entry);
+        setHistory((prev) => [entry, ...prev]);
         if (
-          result.verdict === "ASSUMPTION_BREAK" &&
-          Array.isArray(result.touched)
+          result.verdict.verdict === "ASSUMPTION_BREAK" &&
+          result.verdict.touched.length
         ) {
           setAssumptions((prev) =>
             prev.map((a) =>
-              result.touched.includes(a.id) ? { ...a, status: "BREACHED" } : a
+              result.verdict.touched.includes(a.id)
+                ? { ...a, status: "BREACHED" }
+                : a
             )
           );
         }
       } catch (e) {
-        setError(
-          e?.message ||
-            "Triage engine call failed — likely a transient network or parse error. Run it again."
-        );
+        setError(e?.message || "Engine call failed — run it again.");
+        setTrace([]);
       } finally {
         setRunningId(null);
       }
@@ -195,184 +431,145 @@ export default function AssumptionWatch() {
     [assumptions, runningId, mode, apiKey]
   );
 
-  const triageCustom = () => {
+  const runCustom = () => {
     const text = customText.trim();
     if (!text) return;
-    const item = {
+    setCustomText("");
+    run({
       id: `CUSTOM-${Date.now()}`,
       source: "MANUAL ENTRY",
       cadence: "N/A",
       reliability: "UNSPECIFIED",
       realBasis: false,
       headline: text,
-    };
-    setCustomText("");
-    triage(item);
+    });
   };
 
-  const resetRegistry = () => {
+  const reset = () => {
     setAssumptions(INITIAL_ASSUMPTIONS);
-    setCards([]);
+    setTrace([]);
+    setActive(null);
+    setHistory([]);
     setError(null);
   };
 
-  const manualDisabled = mode === "demo";
+  const openHistory = (entry) => {
+    if (runningId) return;
+    setActive(entry);
+    setTrace(entry.trace);
+  };
 
   return (
     <div
       style={{
         minHeight: "100vh",
-        background: C.ink,
+        background: C.bg,
         color: C.paper,
         fontFamily: SANS,
-        padding: "20px 16px 40px",
+        padding: "48px 28px 80px",
       }}
     >
-      <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+      <div style={{ maxWidth: 1160, margin: "0 auto" }}>
         {/* ---------------- header ---------------- */}
-        <div
-          className="flex flex-wrap items-end justify-between gap-3"
-          style={{ borderBottom: `1px solid ${C.line}`, paddingBottom: 14 }}
-        >
-          <div>
-            <div className="flex items-center gap-3">
-              <h1
-                style={{
-                  fontFamily: SANS,
-                  fontWeight: 700,
-                  fontSize: 22,
-                  letterSpacing: "-0.01em",
-                  margin: 0,
-                }}
-              >
-                Assumption Watch
-              </h1>
-              <Tag color={C.gold} borderOnly>
-                SYNTHETIC DEMO
-              </Tag>
-            </div>
-            <div
-              style={{
-                color: C.muted,
-                fontSize: 12.5,
-                marginTop: 4,
-                maxWidth: 560,
-              }}
-            >
-              For news item N: does it move a number <em>within</em> the model,
-              or change the model itself? Surprise vs. structural break — the
-              response to each is opposite.
-            </div>
-          </div>
-          <div className="flex flex-col gap-2" style={{ alignItems: "flex-end" }}>
-            <div className="flex items-center gap-2">
-              <ModeButton
-                active={mode === "demo"}
-                color={C.gold}
-                onClick={() => {
-                  setMode("demo");
-                  setError(null);
-                }}
-              >
-                DEMO · CACHED
-              </ModeButton>
-              <ModeButton
-                active={mode === "live"}
-                color={C.green}
-                onClick={() => {
-                  setMode("live");
-                  setError(null);
-                }}
-              >
-                LIVE · API
-              </ModeButton>
-            </div>
-            <div
+        <div className="flex justify-between items-baseline gap-3" style={{ flexWrap: "wrap" }}>
+          <div className="flex items-baseline gap-3">
+            <span
               style={{
                 fontFamily: MONO,
-                fontSize: 10,
-                letterSpacing: "0.14em",
-                color: C.dim,
-                display: "flex",
-                gap: 8,
-                alignItems: "center",
-                flexWrap: "wrap",
+                fontSize: 13,
+                fontWeight: 700,
+                letterSpacing: "0.35em",
               }}
             >
-              <span>REGISTRY</span>
-              <span style={{ color: C.line }}>→</span>
-              <span>MAP</span>
-              <span style={{ color: C.line }}>→</span>
-              <span style={{ color: C.paper }}>CLASSIFY</span>
-              <span style={{ color: C.line }}>→</span>
-              <span>WEIGH BY BOOK</span>
-              <span style={{ color: C.line }}>→</span>
-              <span>ACT</span>
-            </div>
+              ASSUMPTION&nbsp;WATCH
+            </span>
+            <span
+              style={{
+                fontFamily: MONO,
+                fontSize: 9.5,
+                letterSpacing: "0.2em",
+                color: C.gold,
+              }}
+            >
+              SYNTHETIC DEMO
+            </span>
+          </div>
+          <div className="flex items-center gap-4">
+            {["demo", "live"].map((m) => (
+              <button
+                key={m}
+                onClick={() => {
+                  setMode(m);
+                  setError(null);
+                }}
+                style={{
+                  fontFamily: MONO,
+                  fontSize: 11,
+                  letterSpacing: "0.22em",
+                  color: mode === m ? C.paper : C.dim,
+                  borderBottom:
+                    mode === m ? `1px solid ${C.paper}` : "1px solid transparent",
+                  paddingBottom: 2,
+                }}
+              >
+                {m.toUpperCase()}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* ---------------- live engine panel ---------------- */}
+        <div
+          style={{
+            color: C.muted,
+            fontSize: 13,
+            marginTop: 14,
+            maxWidth: 620,
+            lineHeight: 1.6,
+          }}
+        >
+          For news item N: does it move a number <em>within</em> the model, or
+          change the model itself? A cheap scan reads the whole assumption
+          bank; only material items earn the deep engine.
+        </div>
+
+        {/* ---------------- live key row ---------------- */}
         {mode === "live" && (
-          <div
-            style={{
-              background: C.panel,
-              border: `1px solid ${C.line}`,
-              borderLeft: `3px solid ${C.green}`,
-              borderRadius: 8,
-              padding: 14,
-              marginTop: 14,
-            }}
-          >
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <Eyebrow color={C.green}>
-                Live engine · {LIVE_MODEL}
-              </Eyebrow>
-              {apiKey && (
-                <div className="flex items-center gap-2">
-                  <span
-                    style={{ fontFamily: MONO, fontSize: 10.5, color: C.muted }}
-                  >
-                    key set · …{apiKey.slice(-4)}
-                  </span>
-                  <button
-                    onClick={clearKey}
-                    style={{
-                      fontFamily: MONO,
-                      fontSize: 9,
-                      letterSpacing: "0.1em",
-                      color: C.dim,
-                      background: "none",
-                      border: `1px solid ${C.line}`,
-                      borderRadius: 4,
-                      padding: "2px 7px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    CLEAR KEY
-                  </button>
-                </div>
-              )}
-            </div>
-            {!apiKey && (
-              <div style={{ marginTop: 10 }}>
-                <div className="flex items-center gap-2 flex-wrap">
+          <div style={{ marginTop: 18 }}>
+            {apiKey ? (
+              <div
+                className="flex items-center gap-3"
+                style={{ fontFamily: MONO, fontSize: 10.5, color: C.dim }}
+              >
+                <span style={{ color: C.green }}>●</span>
+                <span>
+                  key …{apiKey.slice(-4)} · scan {SCAN_MODEL} · deep {DEEP_MODEL}
+                </span>
+                <button
+                  onClick={clearKey}
+                  style={{ color: C.dim, textDecoration: "underline" }}
+                >
+                  clear
+                </button>
+              </div>
+            ) : (
+              <div>
+                <div className="flex items-center gap-3" style={{ flexWrap: "wrap" }}>
                   <input
                     type="password"
                     value={keyDraft}
                     onChange={(e) => setKeyDraft(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && saveKey()}
-                    placeholder="sk-ant-…  (your Anthropic API key)"
+                    placeholder="sk-ant-…  your Anthropic API key"
                     style={{
                       flex: 1,
-                      minWidth: 240,
-                      background: C.ink,
+                      minWidth: 260,
+                      maxWidth: 420,
+                      background: C.field,
                       border: `1px solid ${C.line}`,
-                      borderRadius: 6,
                       color: C.paper,
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontFamily: MONO,
-                      padding: "8px 10px",
+                      padding: "9px 12px",
                       outline: "none",
                     }}
                   />
@@ -381,543 +578,380 @@ export default function AssumptionWatch() {
                     disabled={!keyDraft.trim()}
                     style={{
                       fontFamily: MONO,
-                      fontSize: 11,
-                      letterSpacing: "0.12em",
-                      padding: "8px 14px",
-                      borderRadius: 5,
-                      border: `1px solid ${C.green}`,
+                      fontSize: 10.5,
+                      letterSpacing: "0.2em",
                       color: keyDraft.trim() ? C.green : C.dim,
-                      background: "transparent",
+                      border: `1px solid ${keyDraft.trim() ? C.green : C.line}`,
+                      padding: "9px 16px",
                       cursor: keyDraft.trim() ? "pointer" : "default",
                     }}
                   >
-                    SAVE KEY
+                    SAVE
                   </button>
+                </div>
+                <div style={{ fontSize: 10.5, color: C.dim, marginTop: 8, maxWidth: 560 }}>
+                  Stays in this browser (localStorage); sent only to
+                  api.anthropic.com. Use a low-limit key you can revoke — for
+                  anything beyond a personal demo, proxy through a backend.
                 </div>
               </div>
             )}
-            <div style={{ fontSize: 10.5, color: C.dim, marginTop: 8 }}>
-              The key stays in this browser (localStorage) and is sent only to
-              api.anthropic.com. Use a low-limit key you can revoke. For
-              anything beyond a personal demo, proxy the call through a small
-              backend instead.
-            </div>
           </div>
         )}
 
-        {/* ---------------- columns ---------------- */}
-        <div
-          className="grid grid-cols-1 lg:grid-cols-12 gap-4"
-          style={{ marginTop: 18 }}
-        >
-          {/* -------- registry -------- */}
-          <div className="lg:col-span-3 flex flex-col gap-4">
-            <div
-              style={{
-                background: C.panel,
-                border: `1px solid ${C.line}`,
-                borderRadius: 8,
-                padding: 14,
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <Eyebrow color={C.gold}>Assumption registry</Eyebrow>
-                <button
-                  onClick={resetRegistry}
-                  style={{
-                    fontFamily: MONO,
-                    fontSize: 9,
-                    letterSpacing: "0.1em",
-                    color: C.dim,
-                    background: "none",
-                    border: `1px solid ${C.line}`,
-                    borderRadius: 4,
-                    padding: "2px 7px",
-                    cursor: "pointer",
-                  }}
-                >
-                  RESET
-                </button>
-              </div>
-              <div style={{ color: C.muted, fontSize: 11.5, margin: "6px 0 10px" }}>
-                {MODEL_VIEW.name}
-              </div>
+        <Rule margin="30px 0 0" />
+
+        {/* ---------------- layout ---------------- */}
+        <div className="layout" style={{ marginTop: 36 }}>
+          {/* -------- rail: bank + book -------- */}
+          <div>
+            <div className="flex items-center justify-between">
+              <Eyebrow>Bank · {assumptions.length} assumptions</Eyebrow>
+              <button
+                onClick={reset}
+                style={{
+                  fontFamily: MONO,
+                  fontSize: 9.5,
+                  letterSpacing: "0.15em",
+                  color: C.dim,
+                }}
+              >
+                RESET
+              </button>
+            </div>
+            <div style={{ marginTop: 14 }}>
               {assumptions.map((a) => {
                 const breached = a.status === "BREACHED";
                 return (
                   <div
                     key={a.id}
-                    style={{
-                      borderTop: `1px solid ${C.line}`,
-                      padding: "9px 0",
-                      opacity: breached ? 1 : 0.92,
-                    }}
+                    title={a.text}
+                    className="flex items-center gap-2"
+                    style={{ padding: "6px 0" }}
                   >
-                    <div className="flex items-center gap-2">
-                      <span
-                        style={{
-                          fontFamily: MONO,
-                          fontSize: 11,
-                          color: breached ? C.breakRed : C.gold,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {a.id}
-                      </span>
-                      <span
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: "50%",
-                          background: breached ? C.breakRed : C.green,
-                          boxShadow: breached ? `0 0 8px ${C.breakRed}` : "none",
-                        }}
-                      />
-                      <span
-                        style={{
-                          fontFamily: MONO,
-                          fontSize: 9,
-                          letterSpacing: "0.12em",
-                          color: breached ? C.breakRed : C.dim,
-                        }}
-                      >
-                        {a.status}
-                      </span>
-                    </div>
-                    <div
+                    <span
+                      style={{
+                        fontFamily: MONO,
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        width: 22,
+                        color: breached ? C.red : C.muted,
+                      }}
+                    >
+                      {a.id}
+                    </span>
+                    <Dot color={breached ? C.red : C.line} />
+                    <span
                       style={{
                         fontSize: 12,
                         color: breached ? C.paper : C.muted,
-                        marginTop: 4,
-                        lineHeight: 1.45,
+                        flex: 1,
                       }}
                     >
-                      {a.text}
-                    </div>
+                      {a.short}
+                    </span>
+                    {breached && (
+                      <span
+                        style={{
+                          fontFamily: MONO,
+                          fontSize: 8.5,
+                          letterSpacing: "0.15em",
+                          color: C.red,
+                        }}
+                      >
+                        BREACHED
+                      </span>
+                    )}
                   </div>
                 );
               })}
             </div>
 
-            {/* -------- book -------- */}
-            <div
-              style={{
-                background: C.panel,
-                border: `1px solid ${C.line}`,
-                borderRadius: 8,
-                padding: 14,
-              }}
-            >
-              <Eyebrow color={C.updateBlue}>Book (toy)</Eyebrow>
-              <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 36 }}>
+              <Eyebrow>Book · toy</Eyebrow>
+              <div style={{ marginTop: 14 }}>
                 {MODEL_VIEW.positions.map((p) => (
-                  <div
-                    key={p.id}
-                    style={{ borderTop: `1px solid ${C.line}`, padding: "8px 0" }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        style={{ fontFamily: MONO, fontSize: 11, color: C.paper }}
-                      >
-                        {p.id} · {p.desc}
+                  <div key={p.id} style={{ padding: "7px 0" }}>
+                    <div
+                      style={{ fontFamily: MONO, fontSize: 11, color: C.paper }}
+                    >
+                      {p.id}{" "}
+                      <span style={{ color: C.muted, fontFamily: SANS, fontSize: 12 }}>
+                        {p.desc}
                       </span>
                     </div>
                     <div
-                      className="flex items-center gap-2"
-                      style={{ marginTop: 4, flexWrap: "wrap" }}
+                      style={{
+                        fontFamily: MONO,
+                        fontSize: 9.5,
+                        color: p.exposure === "HIGH" ? C.red : C.dim,
+                        marginTop: 3,
+                        letterSpacing: "0.08em",
+                      }}
                     >
-                      <Tag
-                        color={p.exposure === "HIGH" ? C.breakRed : C.dim}
-                        borderOnly
-                      >
-                        {p.exposure} EXPOSURE
-                      </Tag>
-                      <span
-                        style={{ fontFamily: MONO, fontSize: 9.5, color: C.dim }}
-                      >
-                        depends: {p.depends.join(" ")}
+                      {p.exposure}{" "}
+                      <span style={{ color: C.dim }}>
+                        · {p.depends.join(" ")}
                       </span>
                     </div>
                   </div>
                 ))}
               </div>
-              <div style={{ fontSize: 10.5, color: C.dim, marginTop: 8 }}>
+              <div style={{ fontSize: 10.5, color: C.dim, marginTop: 12, lineHeight: 1.6 }}>
                 Severity = break × exposure. A breached assumption nobody is
                 positioned on is trivia.
               </div>
             </div>
           </div>
 
-          {/* -------- wire -------- */}
-          <div className="lg:col-span-4">
-            <div
-              style={{
-                background: C.panel,
-                border: `1px solid ${C.line}`,
-                borderRadius: 8,
-                padding: 14,
-              }}
-            >
-              <Eyebrow>Wire — incoming N (click to triage)</Eyebrow>
-              <div style={{ marginTop: 8 }}>
-                {WIRE.map((n) => {
-                  const running = runningId === n.id;
-                  const done = cards.some((c) => c.item.id === n.id);
-                  return (
-                    <button
-                      key={n.id}
-                      onClick={() => triage(n)}
-                      disabled={!!runningId}
+          {/* -------- main: wire + trace + dossier -------- */}
+          <div>
+            <Eyebrow>Wire · incoming N — click to triage</Eyebrow>
+            <div style={{ marginTop: 10 }}>
+              {WIRE.map((n) => {
+                const running = runningId === n.id;
+                const done = history.some((h) => h.item.id === n.id);
+                return (
+                  <button
+                    key={n.id}
+                    className="wire-row"
+                    onClick={() => run(n)}
+                    disabled={!!runningId}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      borderTop: `1px solid ${C.line}`,
+                      padding: "12px 8px",
+                      cursor: runningId ? "wait" : "pointer",
+                      opacity: done && !running ? 0.45 : 1,
+                      background: running ? C.field : undefined,
+                    }}
+                  >
+                    <div
                       style={{
-                        display: "block",
-                        width: "100%",
-                        textAlign: "left",
-                        background: running ? C.panelHi : "transparent",
-                        border: "none",
-                        borderTop: `1px solid ${C.line}`,
-                        padding: "10px 6px",
-                        cursor: runningId ? "wait" : "pointer",
-                        opacity: done && !running ? 0.55 : 1,
+                        fontFamily: MONO,
+                        fontSize: 9.5,
+                        letterSpacing: "0.14em",
+                        color: n.reliability === "UNVERIFIED" ? C.gold : C.dim,
+                        marginBottom: 5,
                       }}
                     >
-                      <div
-                        className="flex items-center gap-2"
-                        style={{ flexWrap: "wrap", marginBottom: 5 }}
-                      >
-                        <Tag color={C.dim} borderOnly>
-                          {n.source}
-                        </Tag>
-                        <Tag color={C.dim} borderOnly>
-                          {n.cadence}
-                        </Tag>
-                        <Tag
-                          color={n.reliability === "UNVERIFIED" ? C.gold : C.dim}
-                          borderOnly
-                        >
-                          {n.reliability}
-                        </Tag>
-                        {n.realBasis && (
-                          <Tag color={C.updateBlue} borderOnly>
-                            REAL BASIS · FEB 2026
-                          </Tag>
-                        )}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 12.5,
-                          lineHeight: 1.5,
-                          color: C.paper,
-                          fontFamily: SANS,
-                        }}
-                      >
-                        {n.headline}
-                      </div>
-                      {running && (
-                        <div
-                          style={{
-                            fontFamily: MONO,
-                            fontSize: 10,
-                            letterSpacing: "0.12em",
-                            color: C.updateBlue,
-                            marginTop: 6,
-                          }}
-                        >
-                          ENGINE RUNNING — MAP · CLASSIFY · WEIGH…
-                        </div>
+                      {n.source} · {n.reliability}
+                      {n.realBasis && (
+                        <span style={{ color: C.blue }}>
+                          {" "}
+                          · REAL BASIS FEB 2026
+                        </span>
                       )}
-                    </button>
-                  );
-                })}
-              </div>
+                      {running && (
+                        <span className="pending" style={{ color: C.paper }}>
+                          {" "}
+                          · RUNNING
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        lineHeight: 1.55,
+                        color: C.paper,
+                        fontFamily: SANS,
+                      }}
+                    >
+                      {n.headline}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
 
-              {/* custom input */}
-              <div
-                style={{
-                  borderTop: `1px solid ${C.line}`,
-                  marginTop: 4,
-                  paddingTop: 12,
-                }}
-              >
-                <Eyebrow>Manual entry</Eyebrow>
-                <textarea
+            {/* manual entry */}
+            <div
+              style={{
+                borderTop: `1px solid ${C.line}`,
+                marginTop: 0,
+                paddingTop: 14,
+              }}
+            >
+              <div className="flex gap-3" style={{ flexWrap: "wrap" }}>
+                <input
                   value={customText}
                   onChange={(e) => setCustomText(e.target.value)}
-                  disabled={manualDisabled}
+                  onKeyDown={(e) => e.key === "Enter" && mode === "live" && runCustom()}
+                  disabled={mode === "demo"}
                   placeholder={
-                    manualDisabled
-                      ? "Manual entry runs a live model call — switch to LIVE · API mode above."
-                      : "Paste any headline — e.g. a methodology note, an index rule change, a data print…"
+                    mode === "demo"
+                      ? "manual entry runs a live model call — switch to LIVE"
+                      : "paste any headline and run it through the pipeline…"
                   }
-                  rows={2}
                   style={{
-                    width: "100%",
-                    marginTop: 8,
-                    background: C.ink,
+                    flex: 1,
+                    minWidth: 240,
+                    background: C.field,
                     border: `1px solid ${C.line}`,
-                    borderRadius: 6,
                     color: C.paper,
                     fontSize: 12.5,
                     fontFamily: SANS,
-                    padding: "8px 10px",
-                    resize: "vertical",
+                    padding: "9px 12px",
                     outline: "none",
-                    opacity: manualDisabled ? 0.55 : 1,
+                    opacity: mode === "demo" ? 0.5 : 1,
                   }}
                 />
                 <button
-                  onClick={triageCustom}
-                  disabled={!!runningId || !customText.trim() || manualDisabled}
+                  onClick={runCustom}
+                  disabled={!!runningId || !customText.trim() || mode === "demo"}
                   style={{
-                    marginTop: 8,
                     fontFamily: MONO,
-                    fontSize: 11,
-                    letterSpacing: "0.12em",
-                    padding: "7px 14px",
-                    borderRadius: 5,
-                    border: `1px solid ${C.updateBlue}`,
+                    fontSize: 10.5,
+                    letterSpacing: "0.2em",
+                    padding: "9px 16px",
+                    border: `1px solid ${
+                      runningId || !customText.trim() || mode === "demo"
+                        ? C.line
+                        : C.blue
+                    }`,
                     color:
-                      runningId || !customText.trim() || manualDisabled
+                      runningId || !customText.trim() || mode === "demo"
                         ? C.dim
-                        : C.updateBlue,
-                    background: "transparent",
+                        : C.blue,
                     cursor:
-                      runningId || !customText.trim() || manualDisabled
+                      runningId || !customText.trim() || mode === "demo"
                         ? "default"
                         : "pointer",
                   }}
                 >
-                  RUN TRIAGE
+                  RUN
                 </button>
               </div>
             </div>
-          </div>
 
-          {/* -------- triage output -------- */}
-          <div className="lg:col-span-5">
+            {/* error */}
             {error && (
               <div
                 style={{
-                  border: `1px solid ${C.breakRed}`,
-                  background: C.panel,
-                  color: C.paper,
-                  borderRadius: 8,
-                  padding: 12,
+                  marginTop: 24,
                   fontSize: 12.5,
-                  marginBottom: 12,
+                  color: C.red,
+                  fontFamily: MONO,
                 }}
               >
                 {error}
               </div>
             )}
 
-            {cards.length === 0 && !error && (
-              <div
-                style={{
-                  border: `1px dashed ${C.line}`,
-                  borderRadius: 8,
-                  padding: 28,
-                  color: C.dim,
-                  fontSize: 13,
-                  textAlign: "center",
-                }}
-              >
-                Triage output lands here. Start with the first wire item — the
-                Feb 2026 base-year release — and watch A1 flip.
+            {/* trace */}
+            {trace.length > 0 && (
+              <div style={{ marginTop: 32 }}>
+                <Eyebrow>Pipeline</Eyebrow>
+                <div style={{ marginTop: 10 }}>
+                  <TraceView lines={trace} />
+                </div>
               </div>
             )}
 
-            <div className="flex flex-col gap-3">
-              {cards.map(({ item, result, ts, engine }) => {
-                const vcolor =
-                  result.verdict === "ASSUMPTION_BREAK"
-                    ? C.breakRed
-                    : result.verdict === "VALUE_UPDATE"
-                    ? C.updateBlue
-                    : C.noneGray;
-                return (
-                  <div
-                    key={ts}
-                    style={{
-                      background: C.panel,
-                      border: `1px solid ${C.line}`,
-                      borderLeft: `3px solid ${vcolor}`,
-                      borderRadius: 8,
-                      padding: 16,
-                    }}
-                  >
-                    <div
-                      className="flex items-center justify-between gap-2"
-                      style={{ marginBottom: 8, flexWrap: "wrap" }}
+            {/* dossier */}
+            {active && (
+              <div style={{ marginTop: 32 }}>
+                <Rule margin="0 0 28px" />
+                <Dossier entry={active} assumptions={assumptions} />
+              </div>
+            )}
+
+            {!active && !trace.length && !error && (
+              <div
+                style={{
+                  marginTop: 40,
+                  color: C.dim,
+                  fontSize: 12.5,
+                  lineHeight: 1.7,
+                }}
+              >
+                The dossier lands here. Start with the first wire item — the
+                Feb 2026 base-year release — and watch the pipeline escalate,
+                the verdict stamp, and A1 flip in the bank.
+              </div>
+            )}
+
+            {/* history */}
+            {history.length > 1 && (
+              <div style={{ marginTop: 40 }}>
+                <Eyebrow>History</Eyebrow>
+                <div style={{ marginTop: 8 }}>
+                  {history.map((h) => (
+                    <button
+                      key={h.ts}
+                      className="history-row"
+                      onClick={() => openHistory(h)}
+                      style={{
+                        display: "flex",
+                        gap: 14,
+                        alignItems: "baseline",
+                        width: "100%",
+                        borderTop: `1px solid ${C.line}`,
+                        padding: "9px 8px",
+                        opacity: active?.ts === h.ts ? 1 : 0.7,
+                      }}
                     >
-                      <div
+                      <span
                         style={{
-                          fontSize: 11.5,
-                          color: C.muted,
-                          lineHeight: 1.45,
-                          flex: 1,
-                          minWidth: 200,
+                          fontFamily: MONO,
+                          fontSize: 10,
+                          letterSpacing: "0.1em",
+                          color: verdictColor(h.result.verdict.verdict),
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        {item.headline}
-                      </div>
-                      {engine === "demo" ? (
-                        <Tag color={C.gold} borderOnly>
-                          CACHED DEMO VERDICT
-                        </Tag>
-                      ) : (
-                        <Tag color={C.green} borderOnly>
-                          LIVE · {LIVE_MODEL}
-                        </Tag>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <VerdictStamp verdict={result.verdict} />
-                      <div
+                        {h.result.verdict.verdict.replace(/_/g, " ")}
+                      </span>
+                      <span
                         style={{
                           fontFamily: MONO,
                           fontSize: 10,
                           color: C.dim,
-                          letterSpacing: "0.1em",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        TOUCHED:{" "}
-                        <span style={{ color: vcolor }}>
-                          {(result.touched || []).join(" ") || "—"}
-                        </span>
-                        {"  ·  "}CONF {Math.round((result.confidence || 0) * 100)}
-                        %
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3" style={{ marginTop: 12 }}>
+                        {URGENCY[h.result.verdict.urgency]?.label}
+                      </span>
                       <span
                         style={{
-                          fontFamily: MONO,
-                          fontSize: 9.5,
-                          letterSpacing: "0.14em",
-                          color: C.dim,
+                          fontSize: 12,
+                          color: C.muted,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          flex: 1,
+                          minWidth: 0,
                         }}
                       >
-                        SEVERITY
+                        {h.item.headline}
                       </span>
-                      <Meter value={result.severity || 0} color={vcolor} />
-                      <span
-                        style={{
-                          fontFamily: MONO,
-                          fontSize: 11,
-                          color: vcolor,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {result.severity ?? 0}
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        lineHeight: 1.55,
-                        color: C.paper,
-                        marginTop: 12,
-                      }}
-                    >
-                      {result.reasoning}
-                    </div>
-
-                    {result.trap && (
-                      <div
-                        style={{
-                          marginTop: 10,
-                          padding: "8px 10px",
-                          borderRadius: 6,
-                          background: C.ink,
-                          border: `1px solid ${C.line}`,
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontFamily: MONO,
-                            fontSize: 9.5,
-                            letterSpacing: "0.14em",
-                            color: C.gold,
-                          }}
-                        >
-                          THE TRAP ·{" "}
-                        </span>
-                        <span style={{ fontSize: 12, color: C.muted }}>
-                          {result.trap}
-                        </span>
-                      </div>
-                    )}
-
-                    {Array.isArray(result.positions) &&
-                      result.positions.length > 0 && (
-                        <div style={{ marginTop: 10 }}>
-                          {result.positions.map((p, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontFamily: MONO,
-                                fontSize: 10.5,
-                                color: C.muted,
-                                padding: "3px 0",
-                              }}
-                            >
-                              <span style={{ color: C.paper }}>{p.id}</span> —{" "}
-                              {p.note}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                    {result.action && (
-                      <div
-                        style={{
-                          marginTop: 12,
-                          fontSize: 12.5,
-                          color: C.paper,
-                          borderTop: `1px solid ${C.line}`,
-                          paddingTop: 10,
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontFamily: MONO,
-                            fontSize: 9.5,
-                            letterSpacing: "0.14em",
-                            color: C.green,
-                          }}
-                        >
-                          PM ACTION ·{" "}
-                        </span>
-                        {result.action}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
         {/* ---------------- footer ---------------- */}
+        <Rule margin="56px 0 0" />
         <div
           style={{
-            marginTop: 22,
-            borderTop: `1px solid ${C.line}`,
-            paddingTop: 10,
+            marginTop: 14,
             fontSize: 10.5,
             color: C.dim,
-            lineHeight: 1.6,
+            lineHeight: 1.7,
+            maxWidth: 720,
           }}
         >
-          All wire items are synthetic demo recreations; items tagged REAL BASIS
+          All wire items are synthetic recreations; items tagged REAL BASIS
           reconstruct actual MoSPI announcements (Feb 2026 base-year revision).
-          No live market data. Not investment advice. DEMO mode replays
-          pre-authored cached verdicts (deterministic, no network). LIVE mode
-          classifies with a real model call per item — outputs vary and require
-          human review, which is the point: the tool triages, the PM decides.
+          No live market data. Not investment advice. DEMO replays pre-authored
+          cached runs — deterministic, no network. LIVE runs a real scan
+          ({SCAN_MODEL}) on every item and escalates material ones to a deep
+          engine ({DEEP_MODEL}); outputs vary and require human review, which
+          is the point: the tool triages, the PM decides.
         </div>
       </div>
     </div>
