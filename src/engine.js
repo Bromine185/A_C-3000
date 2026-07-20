@@ -124,13 +124,13 @@ export const CACHED_RUNS = {
       ],
       urgency: "ACT_NOW",
       urgency_why:
-        "P2 is priced off the series being retired. De-risk or buy optionality before the first re-based print becomes a known risk event the market front-runs.",
+        "P2's rate path runs through the series being retired — the RBI reacts to printed CPI. De-risk or buy optionality before the first re-based print becomes a known risk event the market front-runs.",
       action:
         "Trim P2 or hedge into the first new-basket print; map the old-vs-new wedge before it lands.",
       positions: [
         {
           id: "P2",
-          note: "high-exposure OIS receiver priced directly off the CPI series being re-based",
+          note: "high-exposure OIS receiver whose policy-path pricing rides on how the RBI reads the re-based CPI",
         },
       ],
     },
@@ -416,21 +416,54 @@ async function callModel(model, prompt, apiKey, maxTokens) {
   }
 
   const data = await response.json();
+  if (data.stop_reason === "max_tokens") {
+    throw new Error(
+      "Model output was truncated at the token limit — run it again."
+    );
+  }
   const text = (data.content || [])
     .filter((b) => b.type === "text")
     .map((b) => b.text)
     .join("\n");
-  return JSON.parse(text.replace(/```json|```/g, "").trim());
+  const clean = text.replace(/```json|```/gi, "").trim();
+  const start = clean.indexOf("{");
+  const end = clean.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    throw new Error("Model returned no JSON — run it again.");
+  }
+  try {
+    return JSON.parse(clean.slice(start, end + 1));
+  } catch {
+    throw new Error(
+      "Could not parse the model's response as JSON — run it again."
+    );
+  }
 }
 
+const asString = (v, fallback = "") => (typeof v === "string" ? v : fallback);
+
 function normalizeVerdict(v) {
-  const out = { ...v };
+  const out = { ...(v && typeof v === "object" ? v : {}) };
   if (!["VALUE_UPDATE", "ASSUMPTION_BREAK", "NO_IMPACT"].includes(out.verdict))
     out.verdict = "NO_IMPACT";
-  if (!Array.isArray(out.touched)) out.touched = [];
-  if (!Array.isArray(out.watch_for)) out.watch_for = [];
-  if (!Array.isArray(out.positions)) out.positions = [];
+  out.touched = (Array.isArray(out.touched) ? out.touched : []).filter(
+    (t) => typeof t === "string"
+  );
+  out.watch_for = (Array.isArray(out.watch_for) ? out.watch_for : []).filter(
+    (w) => typeof w === "string"
+  );
+  out.positions = (Array.isArray(out.positions) ? out.positions : []).filter(
+    (p) =>
+      p &&
+      typeof p === "object" &&
+      typeof p.id === "string" &&
+      typeof p.note === "string"
+  );
   if (!URGENCY[out.urgency]) out.urgency = "WAIT_AND_THINK";
+  out.reasoning = asString(out.reasoning, "—");
+  out.trap = asString(out.trap);
+  out.urgency_why = asString(out.urgency_why);
+  out.action = asString(out.action);
   out.severity = Math.max(0, Math.min(100, Number(out.severity) || 0));
   out.confidence = Math.max(0, Math.min(1, Number(out.confidence) || 0));
   return out;
@@ -457,7 +490,12 @@ export async function runLivePipeline(item, assumptions, apiKey, onStage) {
     apiKey,
     1500
   );
-  const matches = Array.isArray(scanRes.matches) ? scanRes.matches : [];
+  const matches = (Array.isArray(scanRes.matches) ? scanRes.matches : [])
+    .filter((m) => m && typeof m.id === "string" && !isNaN(Number(m.score)))
+    .map((m) => ({
+      id: m.id,
+      score: Math.max(0, Math.min(1, Number(m.score))),
+    }));
   const materiality = Math.max(0, Math.min(1, Number(scanRes.materiality) || 0));
   onStage({
     n: "02",
@@ -487,7 +525,7 @@ export async function runLivePipeline(item, assumptions, apiKey, onStage) {
       detail: `${DEEP_MODEL} interrogating story + assumptions…`,
       pending: true,
     });
-    const scanSummary = { matches, materiality, note: scanRes.note || "" };
+    const scanSummary = { matches, materiality, note: asString(scanRes.note) };
     verdict = await callModel(
       DEEP_MODEL,
       deepPrompt(item, assumptions, scanSummary),
@@ -519,7 +557,7 @@ export async function runLivePipeline(item, assumptions, apiKey, onStage) {
   });
 
   return {
-    scan: { matches, materiality, note: scanRes.note || "" },
+    scan: { matches, materiality, note: asString(scanRes.note) },
     escalated,
     verdict,
   };

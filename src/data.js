@@ -90,7 +90,7 @@ export const MODEL_VIEW = {
   positions: [
     {
       id: "P1",
-      desc: "Long IGB 7.18% 2033 (10y point)",
+      desc: "Long 10y IGB benchmark (2036 maturity)",
       exposure: "HIGH",
       depends: ["A1", "A3", "A4", "A5", "A7"],
     },

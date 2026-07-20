@@ -35,6 +35,12 @@ description: Build, launch, and drive Assumption Watch (Vite + React) to verify 
 6. **Layout regression:** after 2+ runs the HISTORY list appears — check
    `document.scrollingElement.scrollWidth - clientWidth === 0` (the nowrap
    ellipsis headline previously forced horizontal overflow).
+7. **History snapshot:** run N2 (VALUE UPDATE, A1 holds), then N1 (breaks
+   A1), then reopen N2 from HISTORY — its TARGET ASSUMPTIONS must show A1
+   HOLDING (run-time snapshot via `entry.bank`), not today's BREACHED bank.
+8. **Mid-run RESET:** click N1, hit RESET ~1s in, wait 4s — no trace,
+   dossier, history, or BREACHED flag may resurrect (epoch guard in
+   App.jsx `run()`/`reset()`), and a new run must start immediately.
 
 ## Gotchas
 

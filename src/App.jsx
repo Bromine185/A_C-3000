@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import {
   C,
   MONO,
@@ -137,12 +137,14 @@ function Section({ label, children, color = C.dim }) {
   );
 }
 
-function Dossier({ entry, assumptions }) {
-  const { item, result, engine } = entry;
+function Dossier({ entry }) {
+  const { item, result, engine, bank } = entry;
   const { scan, escalated, verdict } = result;
   const vcolor = verdictColor(verdict.verdict);
+  // `bank` is the assumption state snapshotted when this run finished, so a
+  // reopened history entry shows what the run concluded, not today's bank.
   const touchedAssumptions = verdict.touched
-    .map((id) => assumptions.find((a) => a.id === id))
+    .map((id) => (bank || []).find((a) => a.id === id))
     .filter(Boolean);
 
   return (
@@ -366,6 +368,9 @@ export default function AssumptionWatch() {
   const [history, setHistory] = useState([]);
   const [customText, setCustomText] = useState("");
   const [error, setError] = useState(null);
+  // Bumped by RESET: an in-flight run whose epoch no longer matches becomes
+  // inert instead of resurrecting trace/history/bank state after the reset.
+  const epochRef = useRef(0);
 
   const saveKey = () => {
     const k = keyDraft.trim();
@@ -383,17 +388,19 @@ export default function AssumptionWatch() {
 
   const run = useCallback(
     async (item) => {
-      if (runningId) return;
+      if (runningId) return false;
       if (mode === "live" && !apiKey) {
         setError("LIVE mode needs an Anthropic API key — add one next to the mode toggle.");
-        return;
+        return false;
       }
+      const epoch = epochRef.current;
       setError(null);
       setActive(null);
       setRunningId(item.id);
 
       const lines = [];
       const onStage = (s) => {
+        if (epochRef.current !== epoch) return;
         const i = lines.findIndex((l) => l.n === s.n);
         if (i >= 0) lines[i] = s;
         else lines.push(s);
@@ -406,36 +413,46 @@ export default function AssumptionWatch() {
           mode === "live"
             ? await runLivePipeline(item, assumptions, apiKey, onStage)
             : await runDemoPipeline(item, onStage);
-        const entry = { item, result, engine: mode, ts: Date.now(), trace: lines };
-        setActive(entry);
-        setHistory((prev) => [entry, ...prev]);
-        if (
+        if (epochRef.current !== epoch) return false;
+        const broke =
           result.verdict.verdict === "ASSUMPTION_BREAK" &&
-          result.verdict.touched.length
-        ) {
-          setAssumptions((prev) =>
-            prev.map((a) =>
+          result.verdict.touched.length > 0;
+        const nextAssumptions = broke
+          ? assumptions.map((a) =>
               result.verdict.touched.includes(a.id)
                 ? { ...a, status: "BREACHED" }
                 : a
             )
-          );
-        }
+          : assumptions;
+        const entry = {
+          item,
+          result,
+          engine: mode,
+          ts: Date.now(),
+          trace: lines,
+          bank: nextAssumptions,
+        };
+        if (broke) setAssumptions(nextAssumptions);
+        setActive(entry);
+        setHistory((prev) => [entry, ...prev]);
+        return true;
       } catch (e) {
-        setError(e?.message || "Engine call failed — run it again.");
-        setTrace([]);
+        if (epochRef.current === epoch) {
+          setError(e?.message || "Engine call failed — run it again.");
+          setTrace([]);
+        }
+        return false;
       } finally {
-        setRunningId(null);
+        if (epochRef.current === epoch) setRunningId(null);
       }
     },
     [assumptions, runningId, mode, apiKey]
   );
 
-  const runCustom = () => {
+  const runCustom = async () => {
     const text = customText.trim();
     if (!text) return;
-    setCustomText("");
-    run({
+    const ok = await run({
       id: `CUSTOM-${Date.now()}`,
       source: "MANUAL ENTRY",
       cadence: "N/A",
@@ -443,9 +460,14 @@ export default function AssumptionWatch() {
       realBasis: false,
       headline: text,
     });
+    // Keep the typed headline if the run failed so it isn't lost to a
+    // missing key, 401, or network error.
+    if (ok) setCustomText("");
   };
 
   const reset = () => {
+    epochRef.current += 1; // orphan any in-flight run
+    setRunningId(null);
     setAssumptions(INITIAL_ASSUMPTIONS);
     setTrace([]);
     setActive(null);
@@ -853,7 +875,7 @@ export default function AssumptionWatch() {
             {active && (
               <div style={{ marginTop: 32 }}>
                 <Rule margin="0 0 28px" />
-                <Dossier entry={active} assumptions={assumptions} />
+                <Dossier entry={active} />
               </div>
             )}
 
@@ -892,6 +914,19 @@ export default function AssumptionWatch() {
                         opacity: active?.ts === h.ts ? 1 : 0.7,
                       }}
                     >
+                      <span
+                        style={{
+                          fontFamily: MONO,
+                          fontSize: 9,
+                          letterSpacing: "0.15em",
+                          color: h.engine === "demo" ? C.gold : C.green,
+                          whiteSpace: "nowrap",
+                          width: 34,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {h.engine === "demo" ? "DEMO" : "LIVE"}
+                      </span>
                       <span
                         style={{
                           fontFamily: MONO,
