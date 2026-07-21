@@ -7,6 +7,7 @@ break) — and weight the verdict by the book's exposure.
 ## The pipeline
 
 ```
+00 Bank      systematically collect underlying assumptions used in all active models. 
 01 INGEST    headline + source metadata
 02 SCAN      cheap pass over the whole assumption bank — what does N touch, how hard?
 03 WEIGH     materiality vs threshold (0.60) — is this worth real thought?
